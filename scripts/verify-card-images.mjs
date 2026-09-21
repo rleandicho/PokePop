@@ -36,7 +36,7 @@ function checkUrl(url) {
       method: 'HEAD',
       headers: {
         'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
-        'Referer': 'https://pokepop.vercel.app',
+        'Referer': 'https://poke-pop.vercel.app',
       }
     }, res => {
       const size = parseInt(res.headers['content-length'] ?? '0', 10)

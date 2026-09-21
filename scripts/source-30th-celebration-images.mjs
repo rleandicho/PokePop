@@ -56,7 +56,7 @@ const SET_URL   = 'https://pkmncards.com/set/30th-celebration/'
 const BUCKET    = 'card-images'
 const FOLDER    = '30th'
 const MIN_BYTES = 20_000                     // matches verify-card-images.mjs
-const UA        = 'PokePop-ImageBackfill/1.0 (+https://pokepop.vercel.app)'
+const UA        = 'PokePop-ImageBackfill/1.0 (+https://poke-pop.vercel.app)'
 const sleep     = ms => new Promise(r => setTimeout(r, ms))
 
 const decode = s => s

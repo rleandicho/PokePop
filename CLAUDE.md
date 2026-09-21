@@ -22,12 +22,18 @@ Create a `.env` file at the project root with:
 ```env
 VITE_SUPABASE_URL=...
 VITE_SUPABASE_ANON_KEY=...
-SUPABASE_SERVICE_ROLE_KEY=...   # for seeder/cleanup scripts; do not expose in client code
+SUPABASE_SERVICE_ROLE_KEY=...   # REQUIRED for every import/seed script; do not expose in client code
 VITE_TCG_API_KEY=...            # pokemontcg.io key, optional but useful for import/price limits
 EBAY_CLIENT_ID=...              # eBay Browse API client ID
 EBAY_CLIENT_SECRET=...
 PRICECHARTING_API_KEY=...
 ```
+
+**Anonymous writes are locked down (2026-09-21).** `tcg_cards`, `tcg_sets`, and the `card-images` bucket are read-only for the anon key (migration `20260921064225_lock_down_public_writes.sql`). Import scripts only work with `SUPABASE_SERVICE_ROLE_KEY` in `.env`. Most scripts still fall back to the anon key when it is missing, and then **silently change nothing** (Supabase reports 0 rows updated, not an error) — if a script "succeeds" but the data didn't change, check that key first. Do not re-add public INSERT/UPDATE policies to make a script work.
+
+## Deployment
+
+The production site is **https://poke-pop.vercel.app** (Vercel; repo remote is `github.com/rleandicho/PokePop`). Local commits and unpushed branches are not live — as of 2026-09-21 the live bundle matched `main`. To check whether a change has shipped, fetch the site's `/assets/index-*.js` bundle and grep for a string the change introduced.
 
 ## Architecture
 
