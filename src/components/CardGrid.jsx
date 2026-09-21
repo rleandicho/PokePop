@@ -82,6 +82,14 @@ const RARITY_RANK = {
 // High-rarity cards (RR, AR, SR, SAR, UR, RRR) are not printed as RH.
 const RH_ELIGIBLE = new Set(['C', 'U', 'R', 'Common', 'Uncommon', 'Rare', 'Rare Holo'])
 
+// Sets where every card is printed foil, so there is no non-foil Common/Rare to pair a
+// Reverse Holo tile with. Showing one would just duplicate every card in the set.
+const ALL_FOIL_SETS = new Set(['me55', 'me55c'])   // 30th Celebration + Classic Collection
+
+function hasReverseHolo(card) {
+  return RH_ELIGIBLE.has(card.rarity) && !ALL_FOIL_SETS.has(card.set?.id)
+}
+
 // Pick the best available market price across all TCGPlayer tiers.
 // Used for grid display / sort — the specific version price is shown separately in the modal.
 function getBestPrice(prices = {}) {
@@ -110,8 +118,9 @@ function tierLabel(key) {
 // Cache key includes sort so each sort+filter combo has its own cache slot.
 // Switching sorts never re-uses data fetched under a different sort's API ordering.
 // v6: cache bust — Pitch Black (PBL) + MEP Series 3 promos added to DB.
+// v7: cache bust — 30th Celebration Classic Collection (me55c) images self-hosted.
 function buildCacheKey(vibe, search, setQuery, sort, langFilter) {
-  return `v6|${vibe ?? ''}|${search ?? ''}|${setQuery ?? ''}|${sort ?? ''}|${langFilter ?? 'all'}`
+  return `v7|${vibe ?? ''}|${search ?? ''}|${setQuery ?? ''}|${sort ?? ''}|${langFilter ?? 'all'}`
 }
 
 // ─── localStorage card cache ──────────────────────────────────────────────────
@@ -120,7 +129,8 @@ function buildCacheKey(vibe, search, setQuery, sort, langFilter) {
 // v2: card data now sourced from Supabase (different shape — invalidates v1 entries)
 // v4: pokellector image URLs — busts any cached entries with stale Limitless CDN URLs
 // v6: PBL + MEP Series 3 added — bust so newest sort reflects new cards immediately
-const LS_PREFIX = 'pokepop_cards_v6|'
+// v7: me55c images self-hosted — bust entries holding the dead TCGDex URLs
+const LS_PREFIX = 'pokepop_cards_v7|'
 const LS_TTL    = 60 * 60 * 1000  // 1 hour — card data rarely changes within a session
 
 function lsGet(key) {
@@ -1159,6 +1169,7 @@ function CardGrid({ activeVibe, search, setQuery, sortBy, onSortChange, onClearF
   // Start as true when a filter is already active so skeletons show on the very first paint
   const [loading,  setLoading]  = useState(() => !!(activeVibe || setQuery || search))
   const [dbError,  setDbError]  = useState(null)   // set when card DB isn't ready yet
+  const [loadError, setLoadError] = useState(false) // set when a fetch failed even after the retry
   const [selected, setSelected] = useState(null)
   const [langFilter, setLangFilter] = useState('en')  // null = all languages; 'en','ja','zh-tw',etc
 
@@ -1289,20 +1300,36 @@ function CardGrid({ activeVibe, search, setQuery, sortBy, onSortChange, onClearF
     const reqId = ++reqIdRef.current
 
     setLoading(true)
+    setLoadError(false)
 
     const isPriceSort  = sort === 'price-high' || sort === 'price-low'
     const isRaritySort = sort === 'rarity-high' || sort === 'rarity-low'
     const isBigSort    = isPriceSort || isRaritySort || sort === 'number'
 
     try {
-      const { cards: rawCards, totalPages: total } = await fetchCardsFromDb({
+      const queryArgs = {
         vibe: vibe !== 'all' ? vibe : null,
         search: srch,
         setQuery: sq,
         sort,
         page: pg,
         langFilter: langFilterArg,
-      })
+      }
+
+      // One automatic retry: Supabase's anon role cancels slow queries (3 s timeout), and
+      // a transient failure used to leave the grid silently empty until the user clicked around.
+      let result
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          result = await fetchCardsFromDb(queryArgs)
+          break
+        } catch (err) {
+          if (attempt === 1 || reqIdRef.current !== reqId) throw err
+          await new Promise(resolve => setTimeout(resolve, 600))
+          if (reqIdRef.current !== reqId) return
+        }
+      }
+      const { cards: rawCards, totalPages: total } = result
 
       // A newer request has already started — discard this response
       if (reqIdRef.current !== reqId) return
@@ -1330,10 +1357,14 @@ function CardGrid({ activeVibe, search, setQuery, sortBy, onSortChange, onClearF
       setTotalPages(total)
     } catch (err) {
       if (err.name === 'AbortError') return
+      // A newer request owns the UI state now — don't let this stale failure clobber it
+      if (reqIdRef.current !== reqId) return
       console.error('fetchCards:', err)
       // Surface a human-readable error when the DB tables haven't been created yet
       if (err.message?.includes('does not exist') || err.message?.includes('relation')) {
         setDbError('Card database is being set up — check back soon! 🛠️')
+      } else {
+        setLoadError(true)
       }
       setTotalPages(0)
     }
@@ -1507,7 +1538,7 @@ function CardGrid({ activeVibe, search, setQuery, sortBy, onSortChange, onClearF
   // This applies when browsing vibes, searching by name, or browsing a specific set.
   const displayCards = useMemo(() => {
     return cards.flatMap(card =>
-      RH_ELIGIBLE.has(card.rarity)
+      hasReverseHolo(card)
         ? [card, { ...card, _isRH: true, _rhKey: `${card.id}::rh` }]
         : [card]
     )
@@ -1580,6 +1611,18 @@ function CardGrid({ activeVibe, search, setQuery, sortBy, onSortChange, onClearF
       {loading && displayCards.length === 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 p-4">
           {Array.from({ length: 10 }).map((_, i) => <CardSkeleton key={i} />)}
+        </div>
+      )}
+
+      {loadError && !loading && displayCards.length === 0 && (
+        <div className="text-center py-12">
+          <p className="text-pink-400 font-semibold mb-3">Cards are taking a moment to load 🌸</p>
+          <button
+            onClick={() => fetchCards(activeVibe, effectiveSearch, setQuery, sortBy, 1, langFilter)}
+            className="px-5 py-2 rounded-full bg-pink-500 text-white font-semibold hover:bg-pink-600 transition-colors"
+          >
+            Try again
+          </button>
         </div>
       )}
 
