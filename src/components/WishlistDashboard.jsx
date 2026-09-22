@@ -3,9 +3,11 @@ import CardLists from './CardLists'
 import { motion, AnimatePresence } from 'framer-motion'
 import { supabase } from '../lib/supabase'
 import { fetchAllRows } from '../lib/fetchAllRows'
+import { getTokens } from '../lib/theme.js'
 import BinderView from './BinderView'
 import PackLogModal from './PackLogModal'
 import TradeLogModal from './TradeLogModal'
+import MiniAuthModal from './MiniAuthModal'
 
 // ─── Pagination ───────────────────────────────────────────────────────────────
 const ITEMS_PER_PAGE = 20
@@ -1426,13 +1428,14 @@ function WishlistCardModal({
 }
 
 // ─── Main dashboard ──────────────────────────────────────────────────────────
-export default function WishlistDashboard({ user, profile, onToast, onGoExplore, onOpenScanner, onBinderChange, initialTab = 'collection', onTabChange, onCardRemoved, onOwnedChanged, onCardAdded }) {
+export default function WishlistDashboard({ user, profile, onToast, onGoExplore, onOpenScanner, onBinderChange, initialTab = 'collection', onTabChange, onCardRemoved, onOwnedChanged, onCardAdded, isDark = false }) {
   const [items,        setItems]        = useState([])
   const [loading,      setLoading]      = useState(true)
   const [selectedItem, setSelectedItem] = useState(null)
   const [isPublic,  setIsPublic]  = useState(false)
   const [toggling,  setToggling]  = useState(false)
   const [copied,    setCopied]    = useState(false)
+  const [showAuth,  setShowAuth]  = useState(false)  // sign-in overlay for the logged-out empty state
   const [activeTab,        setActiveTab]        = useState(initialTab)  // 'collection' | 'wishlist' | 'binder' | 'lists' | 'trainers' | 'followers'
 
   // Propagate internal tab changes up so App can keep the URL in sync.
@@ -3084,9 +3087,25 @@ export default function WishlistDashboard({ user, profile, onToast, onGoExplore,
 
   if (!user) {
     return (
-      <p className="text-center text-pink-300 font-semibold mt-16 text-lg">
-        Login to see your Wishlist & Collection ✨📦
-      </p>
+      <div className="text-center mt-16">
+        <p className="text-pink-300 font-semibold text-lg mb-4">
+          Login to see your Wishlist & Collection ✨📦
+        </p>
+        <button
+          onClick={() => setShowAuth(true)}
+          className="px-6 py-2.5 rounded-full bg-pink-500 text-white font-semibold hover:bg-pink-600 transition-colors"
+        >
+          Log In
+        </button>
+        {showAuth && (
+          <MiniAuthModal
+            T={getTokens(isDark)}
+            isDark={isDark}
+            onClose={() => setShowAuth(false)}
+            title="Log in to see your Wishlist & Collection"
+          />
+        )}
+      </div>
     )
   }
 

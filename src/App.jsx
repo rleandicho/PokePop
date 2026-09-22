@@ -436,6 +436,7 @@ export default function App() {
                     key={wishlistTab}
                     user={user}
                     profile={profile}
+                    isDark={isDark}
                     onToast={showToast}
                     onGoExplore={() => { setActiveVibe('all'); setSetQuery(null); navigate('/browse') }}
                     onOpenScanner={() => { setActiveVibe('scanner'); setSetQuery(null); navigate('/scan') }}

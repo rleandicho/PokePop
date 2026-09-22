@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
+import { getTokens } from '../lib/theme.js'
 import PackLogModal from './PackLogModal'
 import ThemeToggle from './ThemeToggle'
+import PokeBall from './PokeBall'
+import MiniAuthModal from './MiniAuthModal'
 
 // ── Daily Pokemon — deterministic per calendar day
 const DAILY_POKEMON = [
@@ -206,51 +209,6 @@ function timeAgo(dateStr) {
 }
 
 // ── Design tokens — theme-aware
-function getTokens(isDark) {
-  if (isDark) {
-    return {
-      pageBg:       'radial-gradient(circle at top, #3b1b63 0%, #24133b 38%, #151227 100%)',
-      bgCard:       'rgba(40, 25, 70, 0.55)',
-      bgCardStrong: 'rgba(50, 32, 88, 0.85)',
-      border:       'rgba(192, 132, 252, 0.24)',
-      borderStrong: 'rgba(168, 130, 255, 0.28)',
-      ink0:         '#d6d0e6',
-      ink1:         '#b8afd0',
-      ink2:         '#8d82a8',
-      ink3:         '#5b5072',
-      brand:        '#c084fc',
-      brandSoft:    '#f0abfc',
-      gold:         'oklch(82% 0.13 85)',
-      navBg:        'rgba(21, 18, 39, 0.92)',
-      sideBg:       'rgba(21, 18, 39, 0.45)',
-      spotlightBg:  'linear-gradient(155deg, rgba(60,40,110,0.7), rgba(30,18,60,0.85))',
-      fontDisplay:  '"Instrument Serif", "Playfair Display", Georgia, serif',
-      fontSans:     '"Geist", -apple-system, BlinkMacSystemFont, sans-serif',
-      fontMono:     '"Geist Mono", ui-monospace, monospace',
-    }
-  }
-  return {
-    pageBg:       'linear-gradient(135deg, #FFD1DC 0%, #FFF0F5 50%, #B2E2F2 100%)',
-    bgCard:       'rgba(255, 255, 255, 0.78)',
-    bgCardStrong: 'rgba(255, 255, 255, 0.92)',
-    border:       'rgba(244, 114, 182, 0.28)',
-    borderStrong: 'rgba(244, 114, 182, 0.45)',
-    ink0:         '#374151',
-    ink1:         '#6b7280',
-    ink2:         '#9ca3af',
-    ink3:         '#d1d5db',
-    brand:        '#ec4899',
-    brandSoft:    '#f472b6',
-    gold:         '#d97706',
-    navBg:        'rgba(255, 255, 255, 0.88)',
-    sideBg:       'rgba(255, 255, 255, 0.55)',
-    spotlightBg:  'linear-gradient(155deg, rgba(255,209,220,0.75), rgba(255,240,245,0.85))',
-    fontDisplay:  '"Instrument Serif", "Playfair Display", Georgia, serif',
-    fontSans:     '"Geist", -apple-system, BlinkMacSystemFont, sans-serif',
-    fontMono:     '"Geist Mono", ui-monospace, monospace',
-  }
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Sub-components
 // ─────────────────────────────────────────────────────────────────────────────
@@ -442,23 +400,6 @@ function GradientEm({ children }) {
   // in one pass — avoids the flash where the gradient block is visible before
   // WebkitTextFillColor: transparent takes effect in React inline styles.
   return <em className="gradient-em">{children}</em>
-}
-
-// ── Pokéball that changes with light/dark mode (mirrors the card index logo)
-function PokeBall({ isDark, size = '0.75em' }) {
-  const ballClass = isDark ? 'luxury-ball' : 'love-ball'
-  const mark      = isDark ? 'L' : '♥'
-  return (
-    <span
-      className={`theme-ball ${ballClass}`}
-      style={{ width: size, height: size, flexShrink: 0, display: 'inline-block', verticalAlign: 'middle' }}
-    >
-      <span className="theme-ball__top" />
-      <span className="theme-ball__band" />
-      <span className="theme-ball__button" />
-      <span className="theme-ball__mark">{mark}</span>
-    </span>
-  )
 }
 
 // ── Daily hero — single Pokemon per day with fun fact + set tag + showcase cards
@@ -985,85 +926,6 @@ function SharedCard({ T, card }) {
           {card.cardName}
         </div>
       )}
-    </div>
-  )
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Mini sign-in prompt — shown when guest clicks Library or collection links
-// ─────────────────────────────────────────────────────────────────────────────
-function MiniAuthModal({ T, isDark, onClose }) {
-  const [email,    setEmail]    = useState('')
-  const [password, setPassword] = useState('')
-  const [isSignUp, setIsSignUp] = useState(false)
-  const [loading,  setLoading]  = useState(false)
-  const [error,    setError]    = useState(null)
-
-  async function handleSubmit(e) {
-    e.preventDefault()
-    setLoading(true)
-    setError(null)
-    const fn = isSignUp
-      ? supabase.auth.signUp({ email, password })
-      : supabase.auth.signInWithPassword({ email, password })
-    const { error: err } = await fn
-    setLoading(false)
-    if (err) { setError(err.message); return }
-    onClose()
-  }
-
-  return (
-    <div
-      style={{ position: 'fixed', inset: 0, zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20,
-        background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(8px)' }}
-      onClick={onClose}
-    >
-      <div
-        style={{ background: T.bgCard, borderRadius: 24, padding: '28px 24px', width: '100%', maxWidth: 360,
-          boxShadow: '0 20px 60px rgba(0,0,0,0.3)', border: `1px solid ${T.border}` }}
-        onClick={e => e.stopPropagation()}
-      >
-        <div style={{ textAlign: 'center', marginBottom: 20 }}>
-          <div style={{ marginBottom: 10 }}>
-            <PokeBall isDark={isDark} size="36px" />
-          </div>
-          <div style={{ fontSize: 18, fontWeight: 700, color: T.ink0, marginBottom: 4 }}>
-            {isSignUp ? 'Create account' : 'Log in to track your collection'}
-          </div>
-          <div style={{ fontSize: 13, color: T.ink2 }}>
-            {isSignUp ? 'Pick an email and password to get started' : 'Sign in with your email and password'}
-          </div>
-        </div>
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <input
-            type="email" value={email} onChange={e => setEmail(e.target.value)}
-            placeholder="Email" required autoFocus
-            style={{ padding: '10px 14px', borderRadius: 12, border: `1px solid ${T.border}`,
-              background: T.bgCardStrong, color: T.ink0, fontSize: 14, outline: 'none', fontFamily: T.fontSans }}
-          />
-          <input
-            type="password" value={password} onChange={e => setPassword(e.target.value)}
-            placeholder="Password" required
-            style={{ padding: '10px 14px', borderRadius: 12, border: `1px solid ${T.border}`,
-              background: T.bgCardStrong, color: T.ink0, fontSize: 14, outline: 'none', fontFamily: T.fontSans }}
-          />
-          {error && <div style={{ fontSize: 12, color: '#ef4444', textAlign: 'center' }}>{error}</div>}
-          <button
-            type="submit" disabled={loading}
-            style={{ padding: '11px', borderRadius: 12, background: 'linear-gradient(135deg, #f9a8d4, #c084fc)',
-              color: 'white', fontWeight: 700, fontSize: 14, border: 'none', cursor: 'pointer', marginTop: 4 }}
-          >
-            {loading ? '…' : isSignUp ? 'Create account' : 'Sign in'}
-          </button>
-        </form>
-        <button
-          onClick={() => setIsSignUp(p => !p)}
-          style={{ display: 'block', width: '100%', textAlign: 'center', marginTop: 12,
-            fontSize: 12, color: T.ink2, background: 'none', border: 'none', cursor: 'pointer' }}
-        >
-          {isSignUp ? 'Already have an account? Sign in' : "Don't have an account? Sign up"}
-        </button>
-      </div>
     </div>
   )
 }
