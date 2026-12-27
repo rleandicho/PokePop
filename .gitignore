@@ -25,3 +25,5 @@ dist-ssr
 
 .env
 .claude/
+# Card images cached by scripts/scan-index/fetch-images.mjs
+.cache/

@@ -11,6 +11,7 @@
  *   node scripts/import-gem-pack-images.mjs         # dry-run (default)
  *   node scripts/import-gem-pack-images.mjs --apply # write to Supabase
  */
+import './scan-index/after-import.mjs?needs=--apply'
 import { createClient } from '@supabase/supabase-js'
 import { config }       from 'dotenv'
 import { readFileSync } from 'fs'

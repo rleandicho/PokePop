@@ -26,6 +26,7 @@
  *   node scripts/import-gem-packs.mjs --apply --vol 5
  */
 
+import './scan-index/after-import.mjs?needs=--apply'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'

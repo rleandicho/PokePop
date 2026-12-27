@@ -20,6 +20,7 @@
  * distinct JP images it finds.
  */
 
+import './scan-index/after-import.mjs'
 import fs                from 'fs'
 import path              from 'path'
 import { fileURLToPath } from 'url'

@@ -14,6 +14,7 @@
  * Images: https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpc/{SET}/{SET}_{NUM}_R_JP_SM.png
  */
 
+import './scan-index/after-import.mjs'
 import fs                from 'fs'
 import path              from 'path'
 import { fileURLToPath } from 'url'

@@ -18,6 +18,7 @@
  *   node scripts/source-artofpkm-images.mjs --dry-run    # preview, no DB writes
  */
 
+import './scan-index/after-import.mjs'
 import fs                from 'fs'
 import path              from 'path'
 import { fileURLToPath } from 'url'

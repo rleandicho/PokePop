@@ -8,11 +8,12 @@
  *   fetchCardsFromDb({ vibe, search, setQuery, sort, page, pageSize })
  *     → { cards: [...], totalPages: number }
  *
- *   refreshPriceIfStale(cardId)
+ *   refreshPriceIfStale(cardId, cardName)
  *     → upserts fresh price to tcg_prices if older than PRICE_TTL_MS
  */
 
 import { supabase } from './supabase.js'
+import { fetchPriceRow } from '../../supabase/functions/weekly-price-refresh/tcgdex.js'
 
 const PAGE_SIZE       = 20
 const PRICE_PAGE_SIZE = 500    // Supabase can handle larger batches than the old API
@@ -367,68 +368,33 @@ export async function fetchCardsFromDb({ vibe, search, exactName, setQuery, sort
 }
 
 // ── Lazy price refresh ────────────────────────────────────────────────────────
-// Called when a user opens a card detail modal.
-// If the stored price is stale (> 24h), fetches fresh from pokemontcg.io API
-// and upserts to tcg_prices. This keeps prices current without a scheduled job.
-export async function refreshPriceIfStale(cardId, tcgApiKey) {
-  // Check current price age
-  const { data: existing } = await supabase
-    .from('tcg_prices')
-    .select('updated_at')
-    .eq('card_id', cardId)
-    .maybeSingle()
-
-  if (existing?.updated_at) {
-    const age = Date.now() - new Date(existing.updated_at).getTime()
-    if (age < PRICE_TTL_MS) return  // still fresh — nothing to do
-  }
-
-  // Fetch fresh price from pokemontcg.io
+// Called when a signed-in user opens a card detail modal. If the stored price is
+// older than PRICE_TTL_MS, fetch today's from TCGdex and store it for everyone.
+export async function refreshPriceIfStale(cardId, cardName) {
   try {
-    const headers = tcgApiKey ? { 'X-Api-Key': tcgApiKey } : {}
-    const res  = await fetch(`https://api.pokemontcg.io/v2/cards/${encodeURIComponent(cardId)}?select=id,tcgplayer`, { headers })
-    if (!res.ok) return
-    const { data: card } = await res.json()
-    if (!card) return
+    const { data: existing } = await supabase
+      .from('tcg_prices')
+      .select('updated_at')
+      .eq('card_id', cardId)
+      .maybeSingle()
+    if (existing?.updated_at && Date.now() - new Date(existing.updated_at).getTime() < PRICE_TTL_MS) return
 
-    const p = card.tcgplayer?.prices ?? {}
-
-    // Scan all tiers for a generic "other" price (e.g. Perfect Order, non-standard sets).
-    // Skip well-known keys that have their own columns; skip 1stEdition* for unlimited.
-    const KNOWN_KEYS = new Set(['normal','holofoil','reverseHolofoil','1stEditionHolofoil','1stEditionNormal'])
-    const otherTier = Object.entries(p).find(([k]) => !KNOWN_KEYS.has(k) && p[k]?.market != null)
-    const otherData = otherTier ? otherTier[1] : null
-
-    const priceRow = {
-      card_id:                cardId,
-      normal_market:          p.normal?.market          ?? null,
-      normal_mid:             p.normal?.mid             ?? null,
-      normal_low:             p.normal?.low             ?? null,
-      holofoil_market:        p.holofoil?.market        ?? null,
-      holofoil_mid:           p.holofoil?.mid           ?? null,
-      holofoil_low:           p.holofoil?.low           ?? null,
-      reverse_holo_market:    p.reverseHolofoil?.market ?? null,
-      reverse_holo_mid:       p.reverseHolofoil?.mid    ?? null,
-      reverse_holo_low:       p.reverseHolofoil?.low    ?? null,
-      first_ed_holo_market:   p['1stEditionHolofoil']?.market ?? null,
-      first_ed_normal_market: p['1stEditionNormal']?.market   ?? null,
-      other_market:           otherData?.market ?? null,
-      other_mid:              otherData?.mid    ?? null,
-      other_low:              otherData?.low    ?? null,
-      updated_at:             new Date().toISOString(),
-    }
-
-    // Don't burn the TTL if TCGPlayer returned no data at all — this commonly
-    // happens for newly released sets that TCGPlayer hasn't priced yet.
-    // Skipping the upsert means the row stays stale and we'll retry tomorrow.
-    const hasAnyPrice = [
-      priceRow.normal_market, priceRow.holofoil_market, priceRow.reverse_holo_market,
-      priceRow.first_ed_holo_market, priceRow.first_ed_normal_market, priceRow.other_market,
-    ].some(v => v != null)
-    if (!hasAnyPrice) return
-
-    await supabase.from('tcg_prices').upsert(priceRow, { onConflict: 'card_id' })
+    const row = await fetchPriceRow(cardId, cardName)
+    if (row) await supabase.from('tcg_prices').upsert(row, { onConflict: 'card_id' })
   } catch {
-    // Silently fail — we still have the cached (stale) price to show
+    // Keep showing the cached price
   }
+}
+
+// ── Direct lookup by card ID (scanner) ────────────────────────────────────────
+// Returns cards in the same order as `ids`; IDs that no longer exist are dropped.
+export async function fetchCardsByIds(ids) {
+  if (!ids.length) return []
+  const { data, error } = await supabase
+    .from('tcg_cards_with_price')
+    .select('*')
+    .in('id', ids)
+  if (error) throw new Error(`cardDb fetchCardsByIds: ${error.message}`)
+  const byId = new Map((data ?? []).map(row => [row.id, normaliseCard(row)]))
+  return ids.map(id => byId.get(id)).filter(Boolean)
 }

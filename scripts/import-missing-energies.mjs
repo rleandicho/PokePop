@@ -14,6 +14,7 @@
  *   --all       Process all SV sets (not just the ones missing energies)
  */
 
+import './scan-index/after-import.mjs'
 import { createClient } from '@supabase/supabase-js'
 import { fileURLToPath } from 'url'
 import path from 'path'

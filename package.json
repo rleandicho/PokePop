@@ -25,7 +25,8 @@
     "import-gem-packs": "node scripts/import-gem-packs.mjs",
     "import-mep-series2": "node scripts/import-mep-series2.mjs",
     "import-mep-series3": "node scripts/import-mep-series3.mjs",
-    "import-pitch-black": "node scripts/import-pitch-black.mjs"
+    "import-pitch-black": "node scripts/import-pitch-black.mjs",
+    "build-scan-index": "node scripts/scan-index/build.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.102.1",
@@ -34,8 +35,7 @@
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-router-dom": "^7.14.0",
-    "tailwindcss": "^4.2.2",
-    "tesseract.js": "^7.0.0"
+    "tailwindcss": "^4.2.2"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.4",
@@ -47,6 +47,7 @@
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.4.0",
+    "sharp": "^0.35.6",
     "vite": "^8.0.4"
   }
 }

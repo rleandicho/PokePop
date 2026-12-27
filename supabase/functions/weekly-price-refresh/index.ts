@@ -1,221 +1,97 @@
 /**
- * PokePop – Weekly Price Refresh Edge Function
+ * PokePop – price refresh Edge Function (called by the pg_cron job)
  *
- * Runs on a schedule (set via pg_cron below) to keep card prices fresh.
- * Processes cards in priority order:
- *   1. Cards with no price at all
- *   2. Cards whose price is > 7 days old
- *
- * Fetches from pokemontcg.io (TCGPlayer prices).
- * Falls back to eBay Finding API for cards with no TCGPlayer listing.
- *
- * Schedule setup — run this SQL once in Supabase SQL Editor:
- *
- *   SELECT cron.schedule(
- *     'weekly-price-refresh',
- *     '0 2 * * 0',   -- every Sunday at 02:00 UTC
- *     $$
- *       SELECT net.http_post(
- *         url  := '<YOUR_SUPABASE_PROJECT_URL>/functions/v1/weekly-price-refresh',
- *         headers := '{"Authorization": "Bearer <YOUR_SUPABASE_ANON_KEY>"}'::jsonb
- *       );
- *     $$
- *   );
- *
- * Environment variables (set in Supabase Dashboard → Edge Functions → Secrets):
- *   SUPABASE_URL            — your project URL
- *   SUPABASE_SERVICE_ROLE_KEY — service role key
- *   TCG_API_KEY             — pokemontcg.io API key
- *   EBAY_APP_ID             — eBay Finding API App ID (optional)
+ * Each run refreshes as many cards as fit in the time budget:
+ *   1. cards someone owns or wishlists, if older than HELD_TTL_DAYS
+ *   2. then the stalest English cards in the catalog
+ * Source: TCGplayer USD prices via TCGdex (no API key). It replies 202 at once
+ * and works in the background, because pg_net hangs up after 5 seconds.
  */
-
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { fetchPriceRow } from './tcgdex.js'
 
-const SUPABASE_URL     = Deno.env.get('SUPABASE_URL')!
-const SUPABASE_SVC_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-const TCG_API_KEY      = Deno.env.get('TCG_API_KEY') ?? ''
-const EBAY_APP_ID      = Deno.env.get('EBAY_APP_ID') ?? ''
+const BUDGET_MS     = 110_000
+const PARALLEL      = 10
+const HELD_TTL_DAYS = 3
+const CATALOG_POOL  = 5000
 
-// Process at most this many cards per run to avoid Edge Function timeouts (400 s limit)
-const MAX_CARDS_PER_RUN = 2000
-const PRICE_TTL_DAYS    = 7
-const TCG_BATCH         = 100   // IDs per pokemontcg.io request
-
-const supabase = createClient(SUPABASE_URL, SUPABASE_SVC_KEY, {
-  auth: { persistSession: false }
+const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
+  auth: { persistSession: false },
 })
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-function chunk<T>(arr: T[], size: number): T[][] {
-  const out: T[][] = []
-  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size))
+type Card = { id: string; name: string }
+
+// PostgREST returns at most 1000 rows per request, so always page.
+// deno-lint-ignore no-explicit-any
+async function pages<T>(query: (from: number, to: number) => any, max: number): Promise<T[]> {
+  const out: T[] = []
+  while (out.length < max) {
+    const { data, error } = await query(out.length, out.length + 999)
+    if (error) throw new Error(error.message)
+    out.push(...data)
+    if (data.length < 1000) break
+  }
   return out
 }
 
-function parseTcgPrices(prices: Record<string, unknown> | undefined, cardId: string) {
-  const p = prices ?? {}
-  const KNOWN = new Set(['normal','holofoil','reverseHolofoil','1stEditionHolofoil','1stEditionNormal'])
-  const otherEntry = Object.entries(p).find(([k, v]) =>
-    !KNOWN.has(k) && (v as { market?: number })?.market != null
-  )
-  const other = otherEntry ? otherEntry[1] as { market?: number; mid?: number; low?: number } : null
+// Cards TCGdex cannot price stay stale forever; shuffling stops them from
+// blocking the front of the queue on every run.
+function shuffle<T>(a: T[]): T[] {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]] }
+  return a
+}
 
-  return {
-    card_id:                cardId,
-    normal_market:          (p.normal as { market?: number })?.market          ?? null,
-    normal_mid:             (p.normal as { mid?: number })?.mid               ?? null,
-    normal_low:             (p.normal as { low?: number })?.low               ?? null,
-    holofoil_market:        (p.holofoil as { market?: number })?.market       ?? null,
-    holofoil_mid:           (p.holofoil as { mid?: number })?.mid             ?? null,
-    holofoil_low:           (p.holofoil as { low?: number })?.low             ?? null,
-    reverse_holo_market:    (p.reverseHolofoil as { market?: number })?.market ?? null,
-    reverse_holo_mid:       (p.reverseHolofoil as { mid?: number })?.mid      ?? null,
-    reverse_holo_low:       (p.reverseHolofoil as { low?: number })?.low      ?? null,
-    first_ed_holo_market:   (p['1stEditionHolofoil'] as { market?: number })?.market ?? null,
-    first_ed_normal_market: (p['1stEditionNormal'] as { market?: number })?.market   ?? null,
-    other_market:           other?.market ?? null,
-    other_mid:              other?.mid    ?? null,
-    other_low:              other?.low    ?? null,
-    updated_at:             new Date().toISOString(),
+async function buildQueue(): Promise<Card[]> {
+  const cutoff = new Date(Date.now() - HELD_TTL_DAYS * 86_400_000).toISOString()
+  const rows = await pages<{ card_id: string }>((a, b) => supabase.from('wishlists').select('card_id').order('id').range(a, b), 100_000)
+  const heldIds = [...new Set(rows.map(r => r.card_id.replace(/-1st$/, '')))]
+  const held: Card[] = []
+  for (let i = 0; i < heldIds.length; i += 200) {
+    const { data, error } = await supabase.from('tcg_cards_with_price').select('id, name')
+      .in('id', heldIds.slice(i, i + 200)).eq('card_language', 'en')
+      .or(`price_updated_at.is.null,price_updated_at.lt.${cutoff}`)
+    if (error) throw new Error(error.message)
+    held.push(...data)
   }
+  const stalest = await pages<Card>((a, b) => supabase.from('tcg_cards_with_price').select('id, name')
+    .eq('card_language', 'en').or(`price_updated_at.is.null,price_updated_at.lt.${cutoff}`)
+    .order('price_updated_at', { ascending: true, nullsFirst: true }).order('id').range(a, b), CATALOG_POOL)
+  const seen = new Set(held.map(c => c.id))
+  return [...shuffle(held), ...shuffle(stalest.filter(c => !seen.has(c.id)))]
 }
 
-function hasPriceData(row: ReturnType<typeof parseTcgPrices>) {
-  return [row.normal_market, row.holofoil_market, row.reverse_holo_market,
-          row.first_ed_holo_market, row.first_ed_normal_market, row.other_market
-  ].some(v => v != null)
-}
-
-// ── Get stale card IDs from our DB ────────────────────────────────────────────
-async function getStaleCards(): Promise<{ id: string; name: string; set_name: string }[]> {
-  const cutoff = new Date(Date.now() - PRICE_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString()
-
-  // Cards with no price row at all
-  const { data: allCards } = await supabase
-    .from('tcg_cards')
-    .select('id, name, set_name')
-    .limit(MAX_CARDS_PER_RUN)
-
-  const { data: recentPrices } = await supabase
-    .from('tcg_prices')
-    .select('card_id')
-    .gte('updated_at', cutoff)
-
-  const freshSet = new Set((recentPrices ?? []).map((r: { card_id: string }) => r.card_id))
-  return (allCards ?? []).filter(c => !freshSet.has(c.id))
-}
-
-// ── Fetch TCGPlayer prices from pokemontcg.io ─────────────────────────────────
-async function fetchTcgPrices(cards: { id: string }[]) {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (TCG_API_KEY) headers['X-Api-Key'] = TCG_API_KEY
-
-  const results: Record<string, ReturnType<typeof parseTcgPrices>> = {}
-
-  for (const batch of chunk(cards.map(c => c.id), TCG_BATCH)) {
-    const q = batch.map(id => `id:${id}`).join(' OR ')
-    const url = `https://api.pokemontcg.io/v2/cards?q=${encodeURIComponent(q)}&select=id,tcgplayer&pageSize=${TCG_BATCH}`
-
-    try {
-      const res = await fetch(url, { headers })
-      if (!res.ok) continue
-      const { data: apiCards } = await res.json()
-      for (const card of (apiCards ?? [])) {
-        const row = parseTcgPrices(card.tcgplayer?.prices, card.id)
-        if (hasPriceData(row)) results[card.id] = row
-      }
-    } catch { /* skip batch on network error */ }
-
-    // Respectful rate limiting
-    await new Promise(r => setTimeout(r, TCG_API_KEY ? 40 : 1100))
-  }
-
-  return results
-}
-
-// ── eBay fallback ─────────────────────────────────────────────────────────────
-async function fetchEbayAvg(cardName: string, setName: string): Promise<number | null> {
-  if (!EBAY_APP_ID) return null
-  const keywords = encodeURIComponent(`pokemon ${cardName} ${setName} card`)
-  const url = [
-    'https://svcs.ebay.com/services/search/FindingService/v1',
-    '?OPERATION-NAME=findCompletedItems',
-    '&SERVICE-VERSION=1.0.0',
-    `&SECURITY-APPNAME=${EBAY_APP_ID}`,
-    '&RESPONSE-DATA-FORMAT=JSON',
-    `&keywords=${keywords}`,
-    '&categoryId=183454',
-    '&itemFilter(0).name=SoldItemsOnly&itemFilter(0).value=true',
-    '&itemFilter(1).name=Condition&itemFilter(1).value=3000',
-    '&sortOrder=EndTimeSoonest',
-    '&paginationInput.entriesPerPage=10',
-  ].join('')
-
-  try {
-    const res = await fetch(url)
-    if (!res.ok) return null
-    const json = await res.json()
-    const items = json?.findCompletedItemsResponse?.[0]?.searchResult?.[0]?.item ?? []
-    const prices = (items as { sellingStatus?: [{ currentPrice?: [{ __value__: string }] }] }[])
-      .map(i => parseFloat(i.sellingStatus?.[0]?.currentPrice?.[0]?.__value__ ?? '0'))
-      .filter(p => p > 0)
-    return prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : null
-  } catch { return null }
-}
-
-// ── Main handler ──────────────────────────────────────────────────────────────
-Deno.serve(async (_req) => {
+async function run() {
   const started = Date.now()
-
   try {
-    const staleCards = await getStaleCards()
-    if (!staleCards.length) {
-      return new Response(JSON.stringify({ ok: true, message: 'All prices up to date.' }), {
-        headers: { 'Content-Type': 'application/json' },
-      })
+    const queue = await buildQueue()
+    let next = 0, updated = 0
+    // deno-lint-ignore no-explicit-any
+    let batch: any[] = []
+    const flush = async () => {
+      const rows = batch
+      batch = []
+      if (!rows.length) return
+      const { error } = await supabase.from('tcg_prices').upsert(rows, { onConflict: 'card_id' })
+      if (error) throw new Error(error.message)
+      updated += rows.length
     }
-
-    const tcgMap = await fetchTcgPrices(staleCards)
-
-    // eBay fallback for cards still missing prices
-    let ebayFilled = 0
-    for (const card of staleCards) {
-      if (tcgMap[card.id]) continue
-      const avg = await fetchEbayAvg(card.name, card.set_name)
-      if (avg != null) {
-        tcgMap[card.id] = {
-          card_id: card.id,
-          normal_market: null, normal_mid: null, normal_low: null,
-          holofoil_market: null, holofoil_mid: null, holofoil_low: null,
-          reverse_holo_market: null, reverse_holo_mid: null, reverse_holo_low: null,
-          first_ed_holo_market: null, first_ed_normal_market: null,
-          other_market: parseFloat(avg.toFixed(2)),
-          other_mid: null, other_low: null,
-          updated_at: new Date().toISOString(),
-        }
-        ebayFilled++
+    await Promise.all(Array.from({ length: PARALLEL }, async () => {
+      while (next < queue.length && Date.now() - started < BUDGET_MS) {
+        const card = queue[next++]
+        const row = await fetchPriceRow(card.id, card.name).catch(() => null)
+        if (row) batch.push(row)
+        if (batch.length >= 200) await flush()
       }
-      await new Promise(r => setTimeout(r, 250))
-    }
-
-    // Upsert all price rows
-    const priceRows = Object.values(tcgMap)
-    for (const batch of chunk(priceRows, 500)) {
-      await supabase.from('tcg_prices').upsert(batch, { onConflict: 'card_id' })
-    }
-
-    const elapsed = ((Date.now() - started) / 1000).toFixed(1)
-    return new Response(JSON.stringify({
-      ok: true,
-      stale_cards: staleCards.length,
-      tcg_updated: Object.keys(tcgMap).length - ebayFilled,
-      ebay_filled: ebayFilled,
-      elapsed_s: elapsed,
-    }), { headers: { 'Content-Type': 'application/json' } })
+    }))
+    await flush()
+    console.log(JSON.stringify({ ok: true, queued: queue.length, tried: next, updated, seconds: Math.round((Date.now() - started) / 1000) }))
   } catch (err) {
-    return new Response(JSON.stringify({ ok: false, error: String(err) }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    })
+    console.error('price refresh failed:', String(err))
   }
+}
+
+Deno.serve(() => {
+  // @ts-ignore EdgeRuntime is provided by Supabase
+  EdgeRuntime.waitUntil(run())
+  return new Response(JSON.stringify({ ok: true, started: true }), { status: 202, headers: { 'Content-Type': 'application/json' } })
 })

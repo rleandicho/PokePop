@@ -22,6 +22,7 @@
  *   xyp    — XY Black Star Promos (re-import to fill gaps)
  */
 
+import './scan-index/after-import.mjs'
 import fs                from 'fs'
 import path              from 'path'
 import { fileURLToPath } from 'url'

@@ -20,6 +20,7 @@
  * To add more cards: append entries to CHINESE_CARDS below and re-run.
  */
 
+import './scan-index/after-import.mjs'
 import fs                from 'fs'
 import path              from 'path'
 import { fileURLToPath } from 'url'

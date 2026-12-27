@@ -11,6 +11,7 @@
  *   node scripts/upload-mep-images.mjs
  */
 
+import './scan-index/after-import.mjs'
 import fs                from 'fs'
 import path              from 'path'
 import { fileURLToPath } from 'url'

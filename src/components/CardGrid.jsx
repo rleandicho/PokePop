@@ -1231,7 +1231,7 @@ function CardGrid({ activeVibe, search, setQuery, sortBy, onSortChange, onClearF
   useEffect(() => {
     // pokemontcg.io only has English cards; skip refresh for foreign-language cards
     if (!selected || selected.card_language !== 'en') return
-    refreshPriceIfStale(selected.id, import.meta.env.VITE_TCG_API_KEY)
+    if (user) refreshPriceIfStale(selected.id, selected.name)
   }, [selected?.id])  // eslint-disable-line react-hooks/exhaustive-deps
 
   const abortRef     = useRef(null)

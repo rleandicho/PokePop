@@ -24,6 +24,7 @@
  *   node scripts/verify-card-images.mjs --set me55c
  */
 
+import './scan-index/after-import.mjs?needs=--apply'
 import fs                from 'fs'
 import path              from 'path'
 import { fileURLToPath } from 'url'

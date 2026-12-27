@@ -11,6 +11,7 @@ npm run lint                   # ESLint check
 npm run preview                # Preview the production build locally
 npm run import-pkmncards       # Dry-run/import PkmnCards-backed set gaps
 npm run import-special-promos  # Dry-run/import Trick-or-Trade, Toys"R"Us, Build-A-Bear promos
+npm run build-scan-index       # Update card scanner data (import scripts do this automatically)
 ```
 
 No test suite is configured.
@@ -76,6 +77,10 @@ Single-page React app. Most app state is managed in `App.jsx`; public share page
 
 **Special promo imports**: `scripts/import-pkmncards.mjs` fixed MEP and fills PkmnCards-backed promo gaps such as SVP. `scripts/import-special-promos.mjs` imports Trick-or-Trade 2022/2023/2024, Toys"R"Us promos, and Build-A-Bear promos. If SVP padded duplicates exist from an older import pass, run `scripts/cleanup-svp-padded-duplicates.sql` in Supabase SQL Editor.
 
+**Card scanner** (`/scan`): matches the card's *picture*, no OCR, no API, nothing uploaded. `src/lib/scan/core.js` finds card outlines, straightens them and reduces each to 128 numbers; `worker.js` compares that with every card in `public/scan/{en,ja,zh}.bin`. `core.js` is shared by the browser and `scripts/scan-index/`, so any change to `warp`/`features`/`project` requires `train.mjs` then `build.mjs`. Import scripts update it automatically through `scripts/scan-index/after-import.mjs`; add that import line to any new script that writes `tcg_cards`. Cards added another way (SQL, dashboard) need `npm run build-scan-index`. Either way the change is live only after `public/scan` and `scripts/scan-index/sources.json` are committed and deployed. Check accuracy with `scripts/scan-index/evaluate.mjs`, using images from a different source than the catalog.
+
+**Price refresh**: `supabase/functions/weekly-price-refresh` (pg_cron) and `refreshPriceIfStale` both use `tcgdex.js` in that folder: TCGplayer USD prices via TCGdex. pokemontcg.io was failing most requests as of 2026-12-27. `tcgdexId()` maps set IDs; add new mismatched sets to `SETS`. Rows are only written when the card names agree.
+
 ## Component Responsibilities
 
 | Component | Role |
@@ -87,6 +92,7 @@ Single-page React app. Most app state is managed in `App.jsx`; public share page
 | `BinderView.jsx` | Slot-grid display, click-to-move organization, page management, theme customization |
 | `HomePageEditorial.jsx` | Editorial landing/dashboard experience |
 | `Auth.jsx` | Sign-in/sign-up/password flows |
+| `CardScanner.jsx` | Camera/photo scanning, printing picker, save flow (must add copies, never overwrite quantity) |
 | `src/lib/cardDb.js` | Supabase card search/query layer |
 | `src/lib/supabase.js` | Single Supabase client instance |
 | `src/lib/sets.js` | 1st Edition allow-list and price helpers |

@@ -15,6 +15,7 @@
  *   node scripts/import-pokipair-simplified.mjs --write --allow-placeholders --limit 3
  */
 
+import './scan-index/after-import.mjs?needs=--write'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'

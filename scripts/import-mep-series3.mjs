@@ -21,6 +21,7 @@
  *   node scripts/import-mep-series3.mjs --apply
  */
 
+import './scan-index/after-import.mjs?needs=--apply'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
