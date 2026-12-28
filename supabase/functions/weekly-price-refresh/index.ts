@@ -11,6 +11,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { fetchPriceRow } from './tcgdex.js'
 
 const BUDGET_MS     = 110_000
+const MAX_CARDS     = 3000 // Supabase kills the run ("CPU Time exceeded") near 5000
 const PARALLEL      = 10
 const HELD_TTL_DAYS = 3
 const CATALOG_POOL  = 5000
@@ -60,9 +61,19 @@ async function buildQueue(): Promise<Card[]> {
   return [...shuffle(held), ...shuffle(stalest.filter(c => !seen.has(c.id)))]
 }
 
+// The endpoint is public (pg_cron calls it without a key), so ignore repeat calls.
+async function ranRecently(): Promise<boolean> {
+  const since = new Date(Date.now() - 15 * 60_000).toISOString()
+  const { count, error } = await supabase.from('tcg_prices')
+    .select('card_id', { count: 'exact', head: true }).gte('updated_at', since)
+  if (error) throw new Error(error.message)
+  return (count ?? 0) >= 200
+}
+
 async function run() {
   const started = Date.now()
   try {
+    if (await ranRecently()) { console.log('skipped: already ran in the last 15 minutes'); return }
     const queue = await buildQueue()
     let next = 0, updated = 0
     // deno-lint-ignore no-explicit-any
@@ -76,11 +87,11 @@ async function run() {
       updated += rows.length
     }
     await Promise.all(Array.from({ length: PARALLEL }, async () => {
-      while (next < queue.length && Date.now() - started < BUDGET_MS) {
+      while (next < Math.min(queue.length, MAX_CARDS) && Date.now() - started < BUDGET_MS) {
         const card = queue[next++]
         const row = await fetchPriceRow(card.id, card.name).catch(() => null)
         if (row) batch.push(row)
-        if (batch.length >= 200) await flush()
+        if (batch.length >= 50) await flush()
       }
     }))
     await flush()

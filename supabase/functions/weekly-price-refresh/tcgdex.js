@@ -24,7 +24,11 @@ export function tcgdexId(id) {
 
 const plain = s => (s ?? '').normalize('NFD').replace(/[^a-z0-9]/gi, '').toLowerCase()
 
-/** TCGdex card -> tcg_prices row, or null when unpriced or not the same card. */
+// Rarely sold cards sometimes get a nonsense market price (Aquapolis Lugia: market
+// $120, cheapest listing $10,000). Keeping our older price beats storing that.
+const implausible = v => v?.marketPrice != null && v.lowPrice > 5 && v.marketPrice < v.lowPrice * 0.5
+
+/** TCGdex card -> tcg_prices row, or null when unpriced, implausible or not the same card. */
 export function priceRow(cardId, cardName, dex) {
   const t = dex?.pricing?.tcgplayer
   if (!t || plain(dex.name) !== plain(cardName)) return null
@@ -32,6 +36,7 @@ export function priceRow(cardId, cardName, dex) {
   const normal = t.normal ?? t.unlimited
   const holo = t.holofoil ?? t['unlimited-holofoil']
   const reverse = t['reverse-holofoil']
+  if (implausible(holo ?? normal)) return null // the price shown for the card
   const row = {
     card_id: cardId,
     normal_market: normal?.marketPrice ?? null, normal_mid: normal?.midPrice ?? null, normal_low: normal?.lowPrice ?? null,
